@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli"]
+# The Tauri desktop app has its own lockfile and system dependencies (WebKit),
+# so it is built separately from `src-tauri/`.
+exclude = ["src-tauri"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/adam-podkowinski/gdrive-sync"
