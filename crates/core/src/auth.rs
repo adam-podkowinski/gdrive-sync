@@ -24,6 +24,7 @@ pub type UrlCallback = Arc<dyn Fn(&str) + Send + Sync>;
 struct Delegate {
     on_url: UrlCallback,
     open_browser: bool,
+    interactive: bool,
 }
 
 impl InstalledFlowDelegate for Delegate {
@@ -32,6 +33,9 @@ impl InstalledFlowDelegate for Delegate {
         url: &'a str,
         _need_code: bool,
     ) -> Pin<Box<dyn Future<Output = std::result::Result<String, String>> + Send + 'a>> {
+        if !self.interactive {
+            return Box::pin(async { Err("sign-in required".to_string()) });
+        }
         (self.on_url)(url);
         if self.open_browser {
             let _ = webbrowser::open(url);
@@ -77,7 +81,12 @@ pub async fn connect_cached(opts: LoginOptions) -> Result<DriveRemote> {
 }
 
 pub fn logout() -> Result<()> {
-    for p in std::iter::once(config::tokens_path()).chain(config::legacy_tokens_path()) {
+    // With an overridden config dir, the default account stays signed in.
+    let legacy = match std::env::var_os(config::CONFIG_DIR_ENV) {
+        Some(_) => None,
+        None => config::legacy_tokens_path(),
+    };
+    for p in std::iter::once(config::tokens_path()).chain(legacy) {
         match fs::remove_file(&p) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -112,6 +121,7 @@ async fn connect(opts: LoginOptions, interactive: bool) -> Result<DriveRemote> {
             Arc::new(|_| {})
         },
         open_browser: interactive && opts.open_browser,
+        interactive,
     }))
     .persist_tokens_to_disk(&tokens)
     .build()

@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use crate::remote::{Remote, RemoteEntry, RemoteTree, FOLDER_MIME};
 use crate::state::Kind;
 use async_trait::async_trait;
-use google_drive3::api::File;
+use google_drive3::api::{File, Scope};
 use google_drive3::hyper::body::HttpBody;
 use google_drive3::hyper::client::HttpConnector;
 use google_drive3::hyper_rustls::HttpsConnector;
@@ -63,6 +63,7 @@ impl Remote for DriveRemote {
             .hub
             .about()
             .get()
+            .add_scope(Scope::Full)
             .param("fields", "user")
             .doit()
             .await?;
@@ -85,6 +86,7 @@ impl Remote for DriveRemote {
                 .files()
                 .list()
                 .q(&q)
+                .add_scope(Scope::Full)
                 .param("fields", "files(id)")
                 .page_size(1)
                 .doit()
@@ -107,6 +109,7 @@ impl Remote for DriveRemote {
             .hub
             .files()
             .get(id)
+            .add_scope(Scope::Full)
             .param("fields", "id,trashed,mimeType")
             .supports_all_drives(true)
             .doit()
@@ -143,6 +146,7 @@ impl Remote for DriveRemote {
                     .page_size(1000)
                     .supports_all_drives(true)
                     .include_items_from_all_drives(true)
+                    .add_scope(Scope::Full)
                     .param("fields", &format!("nextPageToken,files({FILE_FIELDS})"));
                 if let Some(t) = &page_token {
                     call = call.page_token(t);
@@ -155,7 +159,12 @@ impl Remote for DriveRemote {
                     } else {
                         format!("{prefix}/{name}")
                     };
-                    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                    if name.is_empty()
+                        || name.contains(['/', '\\', '\0'])
+                        || (cfg!(windows) && name.contains(':'))
+                        || name == "."
+                        || name == ".."
+                    {
                         tree.warnings.push(format!(
                             "skipping remote item with unsupported name: {rel:?}"
                         ));
@@ -194,6 +203,7 @@ impl Remote for DriveRemote {
             .files()
             .create(file)
             .supports_all_drives(true)
+            .add_scope(Scope::Full)
             .param("fields", FILE_FIELDS)
             .upload(
                 std::io::Cursor::new(Vec::<u8>::new()),
@@ -216,6 +226,7 @@ impl Remote for DriveRemote {
             .files()
             .create(file)
             .supports_all_drives(true)
+            .add_scope(Scope::Full)
             .param("fields", FILE_FIELDS);
         let (_, f) = if size > RESUMABLE_THRESHOLD {
             call.upload_resumable(reader, guess_mime(local)).await?
@@ -233,6 +244,7 @@ impl Remote for DriveRemote {
             .files()
             .update(File::default(), id)
             .supports_all_drives(true)
+            .add_scope(Scope::Full)
             .param("fields", FILE_FIELDS);
         let (_, f) = if size > RESUMABLE_THRESHOLD {
             call.upload_resumable(reader, guess_mime(local)).await?
@@ -248,6 +260,7 @@ impl Remote for DriveRemote {
             .files()
             .get(id)
             .supports_all_drives(true)
+            .add_scope(Scope::Full)
             .param("alt", "media")
             .doit()
             .await?;
@@ -283,6 +296,7 @@ impl Remote for DriveRemote {
             .files()
             .update(file, id)
             .supports_all_drives(true)
+            .add_scope(Scope::Full)
             .param("fields", "id")
             .doit_without_upload()
             .await?;

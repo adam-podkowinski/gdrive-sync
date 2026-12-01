@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}/vscode-extension"],
+      "outFiles": ["${workspaceFolder}/vscode-extension/out/**/*.js"],
+      "preLaunchTask": "extension: compile"
+    },
+    {
+      "name": "Debug CLI: status (current folder)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "-p", "gdrive-sync-cli"] },
+      "args": ["status", "${input:syncDir}"]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "syncDir",
+      "type": "promptString",
+      "description": "Linked directory to inspect",
+      "default": "${workspaceFolder}"
+    }
+  ]
+}

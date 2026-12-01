@@ -124,7 +124,7 @@ impl SyncState {
 
 /// 0.1 stored `{ "files": { "<absolute path>": { "id", "path", "last_modified" } } }`
 /// with the synced directory itself as one of the keys. No checksums were kept,
-/// so migrated files get `md5: None` and are re-uploaded once.
+/// so migrated files get `md5: None` and are compared by content.
 fn migrate_v1(dir: &Path, value: &serde_json::Value) -> Option<SyncState> {
     let files = value.get("files")?.as_object()?;
     let mut root_id = None;

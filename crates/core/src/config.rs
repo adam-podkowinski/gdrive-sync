@@ -38,7 +38,8 @@ pub fn legacy_tokens_path() -> Option<PathBuf> {
 /// Copies tokens from the pre-0.2 location so existing users stay signed in.
 pub fn migrate_legacy_tokens() {
     let new = tokens_path();
-    if new.exists() {
+    // An overridden config dir is a separate account: never import the default one.
+    if new.exists() || std::env::var_os(CONFIG_DIR_ENV).is_some() {
         return;
     }
     if let Some(old) = legacy_tokens_path() {

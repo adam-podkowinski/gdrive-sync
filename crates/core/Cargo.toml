@@ -3,11 +3,10 @@ name = "gdrive-sync-core"
 description = "Sync engine for gdrive-sync: local <-> Google Drive folder synchronisation"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 repository.workspace = true
 
 [dependencies]
-google-drive3 = "5.0.3"
+google-drive3 = "5.0.5"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

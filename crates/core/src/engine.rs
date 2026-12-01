@@ -8,7 +8,7 @@ use crate::state::{
     self, name_of, parent_of, Entry, Kind, SyncState, DEFAULT_REMOTE_PARENT, LOCK_FILE, TRASH_DIR,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -86,6 +86,11 @@ pub type EventSink<'a> = &'a mut (dyn FnMut(Event) + Send);
 struct DirLock(PathBuf);
 
 impl DirLock {
+    /// Keeps a long run from looking stale to other processes.
+    fn touch(&self) {
+        let _ = fs::write(&self.0, std::process::id().to_string());
+    }
+
     fn acquire(dir: &Path) -> Result<Self> {
         let path = dir.join(LOCK_FILE);
         for _ in 0..2 {
@@ -185,14 +190,17 @@ async fn snapshot(
         return Err(Error::RemoteRootMissing);
     }
     let ignore = Ignore::load(dir)?;
-    let mut local = local::scan(dir, &ignore)?;
+    let (mut local, skipped) = local::scan_all(dir, &ignore)?;
+    let on_disk: BTreeSet<String> = local.keys().chain(&skipped).cloned().collect();
     let tree = remote.list_tree(&state.remote_root_id).await?;
+    let remote_all: BTreeSet<String> = tree.entries.keys().cloned().collect();
     for w in tree.warnings {
         emit(Event::Warning { message: w });
     }
 
     let mut remote_entries = BTreeMap::new();
-    let mut skip: Vec<String> = Vec::new();
+    // A path occupied by something we do not sync (e.g. a symlink) is left alone.
+    let mut skip: Vec<String> = skipped;
     for (rel, e) in tree.entries {
         if ignore.is_ignored(&rel, e.kind == Kind::Folder) {
             continue;
@@ -208,9 +216,11 @@ async fn snapshot(
         }
         remote_entries.insert(rel, e);
     }
+    let is_skipped = |k: &str| skip.iter().any(|s| state::is_under(k, s));
+    remote_entries.retain(|k, _| !is_skipped(k));
     let mut base = state.files.clone();
-    base.retain(|k, _| !skip.contains(k));
-    local.retain(|k, _| !skip.contains(k));
+    base.retain(|k, _| !is_skipped(k));
+    local.retain(|k, _| !is_skipped(k));
 
     for rel in plan::needs_hash(&local, &base, &remote_entries) {
         let path = abs_path(dir, &rel);
@@ -228,9 +238,19 @@ async fn snapshot(
         deletes: opts.deletes,
         only: opts.only.clone(),
     };
-    let actions = plan::plan(&local, &base, &remote_entries, &popts);
+    let actions = plan::plan(
+        &local,
+        &base,
+        &remote_entries,
+        &remote_all,
+        &on_disk,
+        &popts,
+    );
 
-    let deletes = actions.iter().filter(|a| a.kind.is_delete()).count();
+    let deletes = actions
+        .iter()
+        .filter(|a| a.kind.is_delete() || a.detail.as_deref() == Some(plan::WITH_PARENT))
+        .count();
     let total = state.files.len();
     if !opts.allow_mass_delete && deletes > 10 && deletes * 2 > total {
         return Err(Error::MassDelete {
@@ -267,7 +287,7 @@ pub async fn sync(
     opts: &SyncOptions,
     emit: EventSink<'_>,
 ) -> Result<Summary> {
-    let _lock = DirLock::acquire(dir)?;
+    let lock = DirLock::acquire(dir)?;
     let Snapshot {
         mut state,
         local,
@@ -297,7 +317,20 @@ pub async fn sync(
     }
 
     let mut since_save = 0;
+    let mut failed: Vec<String> = Vec::new();
     for action in actions {
+        // After a failure, nothing at or below that path can be trusted this run.
+        if failed.iter().any(|f| state::is_under(&action.path, f)) {
+            if action.kind.is_visible() {
+                summary.failed += 1;
+                emit(Event::ActionFailed {
+                    action,
+                    error: "skipped because an earlier step failed".into(),
+                });
+            }
+            continue;
+        }
+        lock.touch();
         let visible = action.kind.is_visible();
         if action.kind == ActionKind::Conflict {
             summary.conflicts.push(action.path.clone());
@@ -318,6 +351,7 @@ pub async fn sync(
             }
             Err(e) => {
                 summary.failed += 1;
+                failed.push(action.path.clone());
                 emit(Event::ActionFailed {
                     action,
                     error: e.to_string(),
@@ -352,10 +386,47 @@ fn count(s: &mut Summary, a: &Action) {
     }
 }
 
-fn parent_id(state: &SyncState, rel: &str) -> Result<String> {
+/// Guards every destructive step: the local item must still be what the plan saw,
+/// and no parent may be a symlink leading out of the synced folder.
+fn check_unchanged(dir: &Path, rel: &str, seen: Option<&LocalEntry>) -> Result<()> {
+    let changed = || Error::Other(format!("{rel:?} changed during the sync; run it again"));
+    let mut up = parent_of(rel);
+    while !up.is_empty() {
+        if let Ok(m) = fs::symlink_metadata(abs_path(dir, up)) {
+            if !m.is_dir() {
+                return Err(changed());
+            }
+        }
+        up = parent_of(up);
+    }
+    let abs = abs_path(dir, rel);
+    match (fs::symlink_metadata(&abs), seen) {
+        (Err(e), _) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(&abs)(e)),
+        (Err(_), None) => Ok(()),
+        (Ok(m), Some(l)) if l.kind == Kind::Folder && m.is_dir() => Ok(()),
+        (Ok(m), Some(l))
+            if l.kind == Kind::File
+                && m.is_file()
+                && m.len() == l.size
+                && local::mtime_ms(&m) == l.mtime_ms =>
+        {
+            Ok(())
+        }
+        _ => Err(changed()),
+    }
+}
+
+fn parent_id(
+    state: &SyncState,
+    remotes: &BTreeMap<String, RemoteEntry>,
+    rel: &str,
+) -> Result<String> {
     let parent = parent_of(rel);
     if parent.is_empty() {
         return Ok(state.remote_root_id.clone());
+    }
+    if let Some(r) = remotes.get(parent).filter(|r| r.kind == Kind::Folder) {
+        return Ok(r.id.clone());
     }
     state
         .files
@@ -412,10 +483,20 @@ async fn execute(
             .clone()
             .ok_or_else(|| Error::Other(format!("no Drive id for {rel}")))
     };
+    if matches!(
+        a.kind,
+        ActionKind::CreateLocalFolder
+            | ActionKind::Download
+            | ActionKind::DeleteLocal
+            | ActionKind::TrashRemote
+            | ActionKind::SaveConflictCopy
+    ) {
+        check_unchanged(dir, rel, local.get(rel))?;
+    }
     match a.kind {
         ActionKind::CreateRemoteFolder => {
             let e = remote
-                .create_folder(name_of(rel), &parent_id(state, rel)?)
+                .create_folder(name_of(rel), &parent_id(state, remotes, rel)?)
                 .await?;
             state.files.insert(rel.into(), file_entry(&e, 0, 0, None));
         }
@@ -425,7 +506,7 @@ async fn execute(
             let (size, mtime) = local_meta(&abs)?;
             let e = if a.kind == ActionKind::Upload {
                 remote
-                    .upload(name_of(rel), &parent_id(state, rel)?, &abs)
+                    .upload(name_of(rel), &parent_id(state, remotes, rel)?, &abs)
                     .await?
             } else {
                 remote.update(&rid()?, &abs).await?

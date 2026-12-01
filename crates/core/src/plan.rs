@@ -163,8 +163,9 @@ fn remote_change(r: Option<&RemoteEntry>, b: Option<&Entry>) -> Change {
                     Change::Changed
                 }
             } else if b.remote_md5.is_none() && b.remote_modified.is_none() {
-                // Migrated from 0.1 (no fingerprint recorded): trust the local side.
-                Change::Unchanged
+                // Migrated from 0.1 (no fingerprint recorded): compare contents
+                // and report a conflict if they differ.
+                Change::Changed
             } else if r.modified.is_some() && r.modified == b.remote_modified {
                 Change::Unchanged
             } else {
@@ -209,6 +210,8 @@ pub fn plan(
     local: &BTreeMap<String, LocalEntry>,
     base: &BTreeMap<String, Entry>,
     remote: &BTreeMap<String, RemoteEntry>,
+    remote_all: &BTreeSet<String>,
+    on_disk: &BTreeSet<String>,
     opts: &PlanOptions,
 ) -> Vec<Action> {
     use ActionKind as A;
@@ -222,8 +225,12 @@ pub fn plan(
     let push = opts.mode != Mode::Pull;
     let pull = opts.mode != Mode::Push;
     let mut out = Vec::new();
+    let mut blocked: Option<&String> = None;
 
     for p in paths {
+        if blocked.is_some_and(|b| is_under(p, b)) {
+            continue;
+        }
         if !opts.only.is_empty() && !opts.only.iter().any(|o| is_under(p, o) || is_under(o, p)) {
             continue;
         }
@@ -241,36 +248,20 @@ pub fn plan(
                 (Kind::Folder, Some(r)) if r.kind == Kind::Folder => {
                     out.push(Action::new(A::Adopt, p, Some(&r.id)))
                 }
-                (kind, existing) => {
-                    if let Some(r) = existing {
-                        out.push(
-                            Action::new(A::TrashRemote, p, Some(&r.id))
-                                .with_detail("replaced by local item of another type"),
-                        );
-                    }
-                    out.push(Action::new(
-                        if kind == Kind::Folder {
-                            A::CreateRemoteFolder
-                        } else {
-                            A::Upload
-                        },
-                        p,
-                        None,
-                    ));
-                }
+                (kind, _) => out.push(Action::new(
+                    if kind == Kind::Folder {
+                        A::CreateRemoteFolder
+                    } else {
+                        A::Upload
+                    },
+                    p,
+                    None,
+                )),
             }
         };
         // Remote → local write.
         let download = |out: &mut Vec<Action>| {
             let r = r.expect("remote exists");
-            if let Some(l) = l {
-                if l.kind != r.kind {
-                    out.push(
-                        Action::new(A::DeleteLocal, p, None)
-                            .with_detail("replaced by Drive item of another type"),
-                    );
-                }
-            }
             out.push(Action::new(
                 if r.kind == Kind::Folder {
                     A::CreateLocalFolder
@@ -284,20 +275,30 @@ pub fn plan(
         let conflict = |out: &mut Vec<Action>| match opts.conflict {
             ConflictPolicy::Local if push => upload(out),
             ConflictPolicy::Remote if pull => download(out),
+            // Pull cannot settle a "both": it would save another copy every run.
             ConflictPolicy::Both
-                if l.is_some_and(|l| l.kind == Kind::File)
+                if push
+                    && l.is_some_and(|l| l.kind == Kind::File)
                     && r.is_some_and(|r| r.kind == Kind::File) =>
             {
                 out.push(Action::new(A::SaveConflictCopy, p, rid));
-                if push {
-                    upload(out);
-                }
+                upload(out);
             }
             _ => out.push(
                 Action::new(A::Conflict, p, rid)
                     .with_detail("changed both locally and in Drive since the last sync"),
             ),
         };
+
+        // A file on one side, a folder on the other: never replace trees automatically.
+        if l.zip(r).is_some_and(|(l, r)| l.kind != r.kind) {
+            out.push(
+                Action::new(A::Conflict, p, rid)
+                    .with_detail("a file on one side and a folder on the other; rename one"),
+            );
+            blocked = Some(p);
+            continue;
+        }
 
         match (lc, rc) {
             (Absent, Absent) | (Unchanged, Unchanged) => {
@@ -357,48 +358,74 @@ pub fn plan(
         }
     }
 
-    prune_deletes(out)
+    if !opts.only.is_empty() {
+        // Ancestors of a selected path are only touched to make it reachable.
+        out.retain(|a| {
+            opts.only.iter().any(|o| is_under(&a.path, o))
+                || matches!(
+                    a.kind,
+                    A::CreateRemoteFolder | A::CreateLocalFolder | A::Adopt
+                )
+        });
+    }
+    prune_deletes(out, remote_all, on_disk, opts)
 }
 
-/// Deleting a folder deletes its contents: drop redundant child deletions, and
-/// never delete a folder that still has something being kept or created in it.
-fn prune_deletes(actions: Vec<Action>) -> Vec<Action> {
-    let keeps: Vec<String> = actions
-        .iter()
-        .filter(|a| !a.kind.is_delete() && a.kind != ActionKind::Forget)
-        .map(|a| a.path.clone())
-        .collect();
-    let is_kept = |a: &Action| keeps.iter().any(|k| k != &a.path && is_under(k, &a.path));
-    // Deletions that actually happen (nothing below them must survive).
-    let deleted: Vec<(ActionKind, String)> = actions
-        .iter()
-        .filter(|a| a.kind.is_delete() && a.detail.is_none() && !is_kept(a))
-        .map(|a| (a.kind, a.path.clone()))
-        .collect();
+/// Marks a deletion that is carried out by deleting its parent folder.
+pub const WITH_PARENT: &str = "deleted together with its parent folder";
 
-    actions
-        .into_iter()
-        .filter_map(|a| {
-            if !a.kind.is_delete() || a.detail.is_some() {
-                return Some(a);
-            }
-            if is_kept(&a) {
-                // Something below must survive, so keep the folder.
-                return None;
-            }
-            if deleted
-                .iter()
-                .any(|(k, d)| *k == a.kind && d != &a.path && is_under(&a.path, d))
-            {
-                // An ancestor is deleted too; that covers this one.
-                return Some(Action {
-                    kind: ActionKind::Forget,
-                    ..a
-                });
-            }
-            Some(a)
-        })
-        .collect()
+/// A folder may only be deleted if *everything* in it is planned for deletion.
+/// `remote`/`on_disk` must include ignored and unsyncable items. Otherwise the
+/// folder is re-created on the side that lost it (when the mode allows).
+fn prune_deletes(
+    actions: Vec<Action>,
+    remote: &BTreeSet<String>,
+    on_disk: &BTreeSet<String>,
+    opts: &PlanOptions,
+) -> Vec<Action> {
+    let planned: BTreeSet<(bool, String)> = actions
+        .iter()
+        .filter(|a| a.kind.is_delete())
+        .map(|a| (a.kind == ActionKind::TrashRemote, a.path.clone()))
+        .collect();
+    let deletable = |is_remote: bool, path: &str| {
+        let existing = if is_remote { remote } else { on_disk };
+        let prefix = format!("{path}/");
+        existing
+            .range(prefix.clone()..)
+            .take_while(|p| p.starts_with(&prefix))
+            .all(|p| planned.contains(&(is_remote, p.clone())))
+    };
+    let mut deleted: BTreeSet<(bool, String)> = BTreeSet::new();
+    let mut out = Vec::new();
+    // Actions are sorted by path, so parents come before their children.
+    for mut a in actions {
+        if !a.kind.is_delete() {
+            out.push(a);
+            continue;
+        }
+        let is_remote = a.kind == ActionKind::TrashRemote;
+        let mut up = crate::state::parent_of(&a.path);
+        let mut covered = false;
+        while !up.is_empty() {
+            covered |= deleted.contains(&(is_remote, up.to_string()));
+            up = crate::state::parent_of(up);
+        }
+        if covered {
+            a.kind = ActionKind::Forget;
+            a.detail = Some(WITH_PARENT.into());
+        } else if deletable(is_remote, &a.path) {
+            deleted.insert((is_remote, a.path.clone()));
+        } else if is_remote && opts.mode != Mode::Push {
+            a.kind = ActionKind::CreateLocalFolder;
+        } else if !is_remote && opts.mode != Mode::Pull {
+            a.kind = ActionKind::CreateRemoteFolder;
+        } else {
+            continue;
+        }
+        out.push(a);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -483,7 +510,10 @@ mod tests {
         r: &[(&str, RemoteEntry)],
         opts: PlanOptions,
     ) -> Vec<Action> {
-        plan(&m(l), &m(b), &m(r), &opts)
+        let (l, b, r) = (m(l), m(b), m(r));
+        let remote_all = r.keys().cloned().collect();
+        let on_disk = l.keys().cloned().collect();
+        plan(&l, &b, &r, &remote_all, &on_disk, &opts)
     }
 
     #[test]
@@ -631,7 +661,14 @@ mod tests {
             ("d/y", rf("Y", "y2")),
         ];
         let a = run(&[], &b, &r2, PlanOptions::default());
-        assert_eq!(kinds(&a), vec![(TrashRemote, "d/x"), (Download, "d/y")]);
+        assert_eq!(
+            kinds(&a),
+            vec![
+                (CreateLocalFolder, "d"),
+                (TrashRemote, "d/x"),
+                (Download, "d/y")
+            ]
+        );
     }
 
     #[test]
@@ -649,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_entries_without_fingerprints_reupload_once() {
+    fn legacy_entries_are_compared_by_content() {
         let mut legacy = bf("1", "a");
         legacy.md5 = None;
         legacy.remote_md5 = None;
@@ -659,7 +696,7 @@ mod tests {
             &[("a", rf("1", "a"))],
             PlanOptions::default(),
         );
-        assert_eq!(kinds(&a), vec![(Update, "a")]);
+        assert_eq!(kinds(&a), vec![(Adopt, "a")]);
     }
 
     #[test]

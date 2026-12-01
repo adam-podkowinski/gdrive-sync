@@ -103,6 +103,15 @@ pub struct LocalEntry {
 
 /// Lists every non-ignored file and folder under `root`. Symlinks are skipped.
 pub fn scan(root: &Path, ignore: &Ignore) -> Result<BTreeMap<String, LocalEntry>> {
+    Ok(scan_all(root, ignore)?.0)
+}
+
+/// Like [`scan`], plus the paths that exist but are not synced (ignored, symlinks…).
+pub fn scan_all(
+    root: &Path,
+    ignore: &Ignore,
+) -> Result<(BTreeMap<String, LocalEntry>, Vec<String>)> {
+    let mut skipped = Vec::new();
     let mut out = BTreeMap::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -111,12 +120,10 @@ pub fn scan(root: &Path, ignore: &Ignore) -> Result<BTreeMap<String, LocalEntry>
             let item = item.map_err(Error::io(&dir))?;
             let path = item.path();
             let meta = fs::symlink_metadata(&path).map_err(Error::io(&path))?;
-            if meta.file_type().is_symlink() {
-                continue;
-            }
             let rel = rel_to_string(path.strip_prefix(root).unwrap_or(&path));
             let is_dir = meta.is_dir();
-            if ignore.is_ignored(&rel, is_dir) {
+            if meta.file_type().is_symlink() || ignore.is_ignored(&rel, is_dir) {
+                skipped.push(rel);
                 continue;
             }
             if is_dir {
@@ -143,7 +150,7 @@ pub fn scan(root: &Path, ignore: &Ignore) -> Result<BTreeMap<String, LocalEntry>
             }
         }
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
 pub fn mtime_ms(meta: &fs::Metadata) -> i64 {
