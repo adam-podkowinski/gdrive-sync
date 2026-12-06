@@ -4,6 +4,7 @@ description = "Command-line interface for gdrive-sync (also used by the VS Code 
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "gdrive-sync"

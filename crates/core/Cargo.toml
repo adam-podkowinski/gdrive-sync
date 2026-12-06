@@ -4,6 +4,7 @@ description = "Sync engine for gdrive-sync: local <-> Google Drive folder synchr
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 
 [dependencies]
 google-drive3 = "5.0.5"

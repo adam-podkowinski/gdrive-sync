@@ -139,3 +139,9 @@ yarn install && yarn run check    # Svelte/TypeScript checks for the desktop UI
 ```
 
 The desktop app (`src-tauri/`) has its own `Cargo.lock` and needs WebKit, so it is not part of the Cargo workspace. Build it with `yarn tauri build`. CI (`.github/workflows/ci.yml`) runs the Rust checks on Linux, macOS and Windows, and the extension and desktop checks on Linux.
+
+## License
+
+The Rust crates in [`crates/`](crates), the [VS Code extension](vscode-extension), the documentation in [`docs/`](docs) and the CI configuration are available under the [MIT License](LICENSE).
+
+The desktop app ([`src-tauri/`](src-tauri) and [`src/`](src)) descends from the original [gdrive-sync](https://github.com/adam-podkowinski/gdrive-sync) by Adam Podkowiński, which did not state a license when this work was done. Those files are not covered by the MIT License above; their terms are up to the original author.
