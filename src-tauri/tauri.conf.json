@@ -3,14 +3,19 @@
     "beforeDevCommand": "yarn dev",
     "beforeBuildCommand": "yarn build",
     "devPath": "http://localhost:5173",
-    "distDir": "../target",
+    "distDir": "../build",
     "withGlobalTauri": false
   },
   "package": {
     "productName": "gdrive-sync",
-    "version": "0.0.0"
+    "version": "0.2.0"
   },
   "tauri": {
+    "allowlist": {
+      "all": false,
+      "dialog": { "open": true },
+      "shell": { "open": true }
+    },
     "bundle": {
       "active": true,
       "targets": "all",
@@ -25,8 +30,8 @@
         "fullscreen": false,
         "resizable": true,
         "title": "GDrive Sync",
-        "width": 800,
-        "height": 600
+        "width": 900,
+        "height": 700
       }
     ]
   }

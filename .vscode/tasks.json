@@ -1,0 +1,49 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "extension: compile",
+      "type": "npm",
+      "script": "compile",
+      "path": "vscode-extension",
+      "problemMatcher": "$tsc",
+      "group": "build"
+    },
+    {
+      "label": "cli: install",
+      "type": "shell",
+      "command": "cargo install --path crates/cli",
+      "problemMatcher": "$rustc",
+      "group": "build"
+    },
+    {
+      "label": "core: test",
+      "type": "shell",
+      "command": "cargo test --workspace",
+      "problemMatcher": "$rustc",
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "gdrive-sync: sync this workspace",
+      "detail": "Two-way sync of the opened folder (must be linked with `gdrive-sync init`)",
+      "type": "shell",
+      "command": "gdrive-sync sync \"${workspaceFolder}\"",
+      "problemMatcher": []
+    },
+    {
+      "label": "gdrive-sync: watch this workspace",
+      "detail": "Keep syncing in a terminal until stopped",
+      "type": "shell",
+      "command": "gdrive-sync watch \"${workspaceFolder}\"",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "desktop app: dev",
+      "type": "shell",
+      "command": "yarn tauri dev",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

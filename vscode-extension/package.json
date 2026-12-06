@@ -1,0 +1,364 @@
+{
+  "name": "gdrive-sync-vscode",
+  "displayName": "GDrive Sync",
+  "description": "Sync your workspace with a Google Drive folder: push, pull, two-way sync, sync on save, conflict diff & resolution.",
+  "version": "0.2.0",
+  "publisher": "gdrive-sync",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/adam-podkowinski/gdrive-sync"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "google drive",
+    "gdrive",
+    "sync",
+    "backup",
+    "cloud"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:.gdrive-sync.json",
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "gdriveSync.signIn",
+        "title": "Sign In to Google Drive",
+        "category": "GDrive Sync",
+        "icon": "$(account)"
+      },
+      {
+        "command": "gdriveSync.signOut",
+        "title": "Sign Out",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.init",
+        "title": "Link Folder to Google Drive…",
+        "category": "GDrive Sync",
+        "icon": "$(link)"
+      },
+      {
+        "command": "gdriveSync.sync",
+        "title": "Sync Now (two-way)",
+        "category": "GDrive Sync",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "gdriveSync.push",
+        "title": "Push Local Changes",
+        "category": "GDrive Sync",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "gdriveSync.pull",
+        "title": "Pull Drive Changes",
+        "category": "GDrive Sync",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "gdriveSync.dryRun",
+        "title": "Preview Sync (dry run)",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.refresh",
+        "title": "Refresh Pending Changes",
+        "category": "GDrive Sync",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gdriveSync.menu",
+        "title": "Show Actions…",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.compare",
+        "title": "Compare with Drive Version",
+        "category": "GDrive Sync",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "gdriveSync.resolve",
+        "title": "Resolve Conflict…",
+        "category": "GDrive Sync",
+        "icon": "$(check)"
+      },
+      {
+        "command": "gdriveSync.pushPath",
+        "title": "Push to Google Drive",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.pullPath",
+        "title": "Pull from Google Drive",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.openInDrive",
+        "title": "Open in Google Drive",
+        "category": "GDrive Sync",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "gdriveSync.toggleAutoSync",
+        "title": "Toggle Sync on Save",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.createIgnoreFile",
+        "title": "Create .gdriveignore",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.doctor",
+        "title": "Check Setup (doctor)",
+        "category": "GDrive Sync"
+      },
+      {
+        "command": "gdriveSync.showOutput",
+        "title": "Show Log",
+        "category": "GDrive Sync"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "gdriveSync.changes",
+          "name": "GDrive Sync",
+          "icon": "$(cloud)"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "gdriveSync.changes",
+        "contents": "Sync this workspace with a Google Drive folder.\n[Sign In to Google Drive](command:gdriveSync.signIn)\n[Link Folder to Drive](command:gdriveSync.init)\nNeed an OAuth client first? [Read the setup guide](https://github.com/adam-podkowinski/gdrive-sync/blob/master/docs/google-cloud-setup.md)",
+        "when": "!gdriveSync.initialised"
+      },
+      {
+        "view": "gdriveSync.changes",
+        "contents": "Everything is in sync.\n[Sync Now](command:gdriveSync.sync)",
+        "when": "gdriveSync.initialised"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gdriveSync.sync",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gdriveSync.refresh",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gdriveSync.openInDrive",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gdriveSync.push",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "1_sync@1"
+        },
+        {
+          "command": "gdriveSync.pull",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "1_sync@2"
+        },
+        {
+          "command": "gdriveSync.dryRun",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "1_sync@3"
+        },
+        {
+          "command": "gdriveSync.toggleAutoSync",
+          "when": "view == gdriveSync.changes",
+          "group": "2_config@1"
+        },
+        {
+          "command": "gdriveSync.createIgnoreFile",
+          "when": "view == gdriveSync.changes && gdriveSync.initialised",
+          "group": "2_config@2"
+        },
+        {
+          "command": "gdriveSync.doctor",
+          "when": "view == gdriveSync.changes",
+          "group": "3_help@1"
+        },
+        {
+          "command": "gdriveSync.showOutput",
+          "when": "view == gdriveSync.changes",
+          "group": "3_help@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gdriveSync.compare",
+          "when": "view == gdriveSync.changes && viewItem =~ /conflict|update|download/",
+          "group": "inline@1"
+        },
+        {
+          "command": "gdriveSync.resolve",
+          "when": "view == gdriveSync.changes && viewItem == conflict",
+          "group": "inline@2"
+        },
+        {
+          "command": "gdriveSync.pushPath",
+          "when": "view == gdriveSync.changes && viewItem != folder",
+          "group": "1@1"
+        },
+        {
+          "command": "gdriveSync.pullPath",
+          "when": "view == gdriveSync.changes && viewItem != folder",
+          "group": "1@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "gdriveSync.pushPath",
+          "when": "gdriveSync.initialised",
+          "group": "7_gdrive@1"
+        },
+        {
+          "command": "gdriveSync.pullPath",
+          "when": "gdriveSync.initialised",
+          "group": "7_gdrive@2"
+        },
+        {
+          "command": "gdriveSync.compare",
+          "when": "gdriveSync.initialised && !explorerResourceIsFolder",
+          "group": "7_gdrive@3"
+        },
+        {
+          "command": "gdriveSync.openInDrive",
+          "when": "gdriveSync.initialised",
+          "group": "7_gdrive@4"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "gdriveSync.compare",
+          "when": "gdriveSync.initialised",
+          "group": "7_gdrive@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gdriveSync.compare",
+          "when": "false"
+        },
+        {
+          "command": "gdriveSync.resolve",
+          "when": "false"
+        },
+        {
+          "command": "gdriveSync.pushPath",
+          "when": "false"
+        },
+        {
+          "command": "gdriveSync.pullPath",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "GDrive Sync",
+      "properties": {
+        "gdriveSync.cliPath": {
+          "type": "string",
+          "default": "gdrive-sync",
+          "markdownDescription": "Path to the `gdrive-sync` CLI. Leave as `gdrive-sync` if it is on your `PATH` (install with `cargo install --path crates/cli`).",
+          "scope": "machine"
+        },
+        "gdriveSync.syncOnSave": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Automatically sync after files are saved, created or deleted in a linked folder."
+        },
+        "gdriveSync.syncOnSaveMode": {
+          "type": "string",
+          "enum": [
+            "push",
+            "sync"
+          ],
+          "enumDescriptions": [
+            "Only upload local changes (fast, never touches local files).",
+            "Two-way sync."
+          ],
+          "default": "push",
+          "description": "What sync on save does."
+        },
+        "gdriveSync.debounceMs": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 250,
+          "description": "Wait this long after the last change before syncing on save."
+        },
+        "gdriveSync.pollIntervalSeconds": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Check Google Drive for remote changes every N seconds and pull them (`0` = off). Also refreshes the pending-changes view."
+        },
+        "gdriveSync.conflictPolicy": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "local",
+            "remote",
+            "both"
+          ],
+          "enumDescriptions": [
+            "Leave both versions alone and show the conflict for manual resolution (recommended).",
+            "Local version always wins.",
+            "Drive version always wins.",
+            "Keep local and save the Drive version as a \"(conflict …)\" copy."
+          ],
+          "default": "skip",
+          "description": "How automatic and manual syncs treat files changed both locally and in Drive."
+        },
+        "gdriveSync.propagateDeletes": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror deletions. Local deletions go to the Drive trash; Drive deletions are moved to `.gdrive-sync-trash/` locally. Both are recoverable."
+        },
+        "gdriveSync.showNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification after manual syncs (automatic syncs only update the status bar)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test out/test/*.test.js",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "~1.80.0",
+    "@vscode/vsce": "^2.24.0",
+    "typescript": "^5.4.0"
+  },
+  "icon": "icon.png",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  }
+}
