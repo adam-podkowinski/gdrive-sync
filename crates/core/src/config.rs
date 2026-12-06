@@ -52,6 +52,12 @@ pub fn migrate_legacy_tokens() {
 pub fn ensure_config_dir() -> Result<PathBuf> {
     let dir = config_dir();
     fs::create_dir_all(&dir).map_err(Error::io(&dir))?;
+    // Owner-only, unless the user chose the directory themselves (it may be shared).
+    #[cfg(unix)]
+    if std::env::var_os(CONFIG_DIR_ENV).is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     Ok(dir)
 }
 

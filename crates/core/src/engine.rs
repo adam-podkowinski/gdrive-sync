@@ -200,7 +200,7 @@ async fn snapshot(
 
     let mut remote_entries = BTreeMap::new();
     // A path occupied by something we do not sync (e.g. a symlink) is left alone.
-    let mut skip: Vec<String> = skipped;
+    let mut skip: BTreeSet<String> = skipped.into_iter().collect();
     for (rel, e) in tree.entries {
         if ignore.is_ignored(&rel, e.kind == Kind::Folder) {
             continue;
@@ -211,12 +211,12 @@ async fn snapshot(
                     "skipping {rel:?}: Google Docs/Sheets/Slides files cannot be synced as files"
                 ),
             });
-            skip.push(rel);
+            skip.insert(rel);
             continue;
         }
         remote_entries.insert(rel, e);
     }
-    let is_skipped = |k: &str| skip.iter().any(|s| state::is_under(k, s));
+    let is_skipped = |k: &str| state::under_any(k, &skip);
     remote_entries.retain(|k, _| !is_skipped(k));
     let mut base = state.files.clone();
     base.retain(|k, _| !is_skipped(k));
@@ -253,9 +253,18 @@ async fn snapshot(
         .count();
     let total = state.files.len();
     if !opts.allow_mass_delete && deletes > 10 && deletes * 2 > total {
-        return Err(Error::MassDelete {
-            count: deletes,
-            total,
+        if !opts.dry_run {
+            return Err(Error::MassDelete {
+                count: deletes,
+                total,
+            });
+        }
+        // A preview still shows the plan, so the user can see what would go.
+        emit(Event::Warning {
+            message: format!(
+                "a real run would be refused: it deletes {deletes} of {total} tracked items \
+                 (pass --allow-mass-delete if that is intended)"
+            ),
         });
     }
     Ok(Snapshot {
@@ -317,10 +326,10 @@ pub async fn sync(
     }
 
     let mut since_save = 0;
-    let mut failed: Vec<String> = Vec::new();
+    let mut failed: BTreeSet<String> = BTreeSet::new();
     for action in actions {
         // After a failure, nothing at or below that path can be trusted this run.
-        if failed.iter().any(|f| state::is_under(&action.path, f)) {
+        if state::under_any(&action.path, &failed) {
             if action.kind.is_visible() {
                 summary.failed += 1;
                 emit(Event::ActionFailed {
@@ -351,7 +360,7 @@ pub async fn sync(
             }
             Err(e) => {
                 summary.failed += 1;
-                failed.push(action.path.clone());
+                failed.insert(action.path.clone());
                 emit(Event::ActionFailed {
                     action,
                     error: e.to_string(),
@@ -511,11 +520,17 @@ async fn execute(
             } else {
                 remote.update(&rid()?, &abs).await?
             };
-            let md5 = local.get(rel).and_then(|l| l.md5.clone());
-            state.files.insert(
-                rel.into(),
-                file_entry(&e, size, mtime, md5.or(e.md5.clone())),
-            );
+            // Prefer Drive's checksum of what was actually uploaded. The scan's hash
+            // only describes the file if it is still the one the scan saw.
+            let md5 = e.md5.clone().or_else(|| {
+                local
+                    .get(rel)
+                    .filter(|l| l.size == size && l.mtime_ms == mtime)
+                    .and_then(|l| l.md5.clone())
+            });
+            state
+                .files
+                .insert(rel.into(), file_entry(&e, size, mtime, md5));
         }
         ActionKind::TrashRemote => {
             remote.trash(&rid()?).await?;
@@ -553,19 +568,15 @@ async fn execute(
             let r = remotes
                 .get(rel)
                 .ok_or_else(|| Error::Other(format!("{rel} vanished from Drive")))?;
-            let (size, mtime) = if r.kind == Kind::File {
-                local_meta(&abs)?
-            } else {
-                (0, 0)
+            // Record what the scan saw, not the file as it is now: an edit made
+            // since the scan then still shows up as a change on the next run.
+            let entry = match local.get(rel) {
+                Some(l) if l.kind == Kind::File && r.kind == Kind::File => {
+                    file_entry(r, l.size, l.mtime_ms, l.md5.clone())
+                }
+                _ => file_entry(r, 0, 0, None),
             };
-            let md5 = match local.get(rel).and_then(|l| l.md5.clone()) {
-                Some(m) => Some(m),
-                None if r.kind == Kind::File => Some(file_md5(&abs)?),
-                None => None,
-            };
-            state
-                .files
-                .insert(rel.into(), file_entry(r, size, mtime, md5));
+            state.files.insert(rel.into(), entry);
         }
         ActionKind::Forget => {
             state.files.remove(rel);

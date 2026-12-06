@@ -3,7 +3,7 @@
 
 use crate::local::LocalEntry;
 use crate::remote::RemoteEntry;
-use crate::state::{is_under, Entry, Kind};
+use crate::state::{is_under, under_any, Entry, Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,6 +183,18 @@ fn same_content(l: &LocalEntry, r: &RemoteEntry) -> bool {
     }
 }
 
+/// Local is unchanged since the last sync and Drive holds the same content under
+/// a new id (e.g. the file or folder was re-created in Drive).
+fn replaced_with_same(l: &LocalEntry, b: Option<&Entry>, r: &RemoteEntry) -> bool {
+    match (l.kind, r.kind) {
+        (Kind::Folder, Kind::Folder) => true,
+        (Kind::File, Kind::File) => {
+            r.md5.is_some() && (r.md5 == l.md5 || r.md5 == b.and_then(|b| b.md5.clone()))
+        }
+        _ => false,
+    }
+}
+
 /// Paths for which the engine must compute the local MD5 before planning:
 /// files whose size/mtime moved, and new files that also exist remotely.
 pub fn needs_hash(
@@ -225,10 +237,11 @@ pub fn plan(
     let push = opts.mode != Mode::Pull;
     let pull = opts.mode != Mode::Push;
     let mut out = Vec::new();
-    let mut blocked: Option<&String> = None;
+    // Folders whose subtree is left alone (a file on one side, a folder on the other).
+    let mut blocked: BTreeSet<String> = BTreeSet::new();
 
     for p in paths {
-        if blocked.is_some_and(|b| is_under(p, b)) {
+        if under_any(p, &blocked) {
             continue;
         }
         if !opts.only.is_empty() && !opts.only.iter().any(|o| is_under(p, o) || is_under(o, p)) {
@@ -296,7 +309,7 @@ pub fn plan(
                 Action::new(A::Conflict, p, rid)
                     .with_detail("a file on one side and a folder on the other; rename one"),
             );
-            blocked = Some(p);
+            blocked.insert(p.clone());
             continue;
         }
 
@@ -314,6 +327,9 @@ pub fn plan(
                 if push {
                     upload(&mut out)
                 }
+            }
+            (Unchanged, Changed) if l.zip(r).is_some_and(|(l, r)| replaced_with_same(l, b, r)) => {
+                out.push(Action::new(A::Adopt, p, rid));
             }
             (Absent | Unchanged, New | Changed) => {
                 if pull {
@@ -359,12 +375,13 @@ pub fn plan(
     }
 
     if !opts.only.is_empty() {
-        // Ancestors of a selected path are only touched to make it reachable.
+        // Ancestors of a selected path are only touched to make it reachable. A
+        // conflict on an ancestor is kept: it is why the selection is skipped.
         out.retain(|a| {
             opts.only.iter().any(|o| is_under(&a.path, o))
                 || matches!(
                     a.kind,
-                    A::CreateRemoteFolder | A::CreateLocalFolder | A::Adopt
+                    A::CreateRemoteFolder | A::CreateLocalFolder | A::Adopt | A::Conflict
                 )
         });
     }
@@ -697,6 +714,43 @@ mod tests {
             PlanOptions::default(),
         );
         assert_eq!(kinds(&a), vec![(Adopt, "a")]);
+    }
+
+    #[test]
+    fn replaced_on_drive_with_same_content_is_adopted() {
+        let a = run(
+            &[("a", lf("a"))],
+            &[("a", bf("1", "a"))],
+            &[("a", rf("2", "a"))],
+            PlanOptions::default(),
+        );
+        assert_eq!(kinds(&a), vec![(Adopt, "a")]);
+    }
+
+    #[test]
+    fn kind_conflict_blocks_children_after_a_sibling_conflict() {
+        // "a b" sorts between "a" and "a/x".
+        let a = run(
+            &[("a", lf("a")), ("a b", lf("ab"))],
+            &[],
+            &[("a", rd("A")), ("a b", rd("AB")), ("a/x", rf("X", "x"))],
+            PlanOptions::default(),
+        );
+        assert_eq!(kinds(&a), vec![(Conflict, "a"), (Conflict, "a b")]);
+    }
+
+    #[test]
+    fn only_keeps_the_conflict_that_blocks_the_selection() {
+        let a = run(
+            &[("d", lf("d"))],
+            &[],
+            &[("d", rd("D")), ("d/x", rf("X", "x"))],
+            PlanOptions {
+                only: vec!["d/x".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(kinds(&a), vec![(Conflict, "d")]);
     }
 
     #[test]

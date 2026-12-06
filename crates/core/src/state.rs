@@ -186,7 +186,22 @@ pub fn name_of(rel: &str) -> &str {
 }
 
 pub fn is_under(rel: &str, ancestor: &str) -> bool {
-    ancestor.is_empty() || rel == ancestor || rel.starts_with(&format!("{ancestor}/"))
+    ancestor.is_empty()
+        || rel
+            .strip_prefix(ancestor)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// True if `rel` or one of its ancestors is in `set` (O(depth · log n)).
+pub fn under_any(rel: &str, set: &std::collections::BTreeSet<String>) -> bool {
+    let mut p = rel;
+    while !p.is_empty() {
+        if set.contains(p) {
+            return true;
+        }
+        p = parent_of(p);
+    }
+    false
 }
 
 #[cfg(test)]
